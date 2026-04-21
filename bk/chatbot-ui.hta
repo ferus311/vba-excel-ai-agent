@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+        <title>AI Agent - DX Workspace</title>
+        <style>
+            /* CSS Reset and Base */
+            * {
+                box-sizing: border-box;
+                margin: 0;
+                padding: 0;
+            }
+            html,
+            body {
+                height: 100%;
+                overflow: hidden;
+            }
+            body {
+                font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+                background:
+                    radial-gradient(
+                        circle at 15% 20%,
+                        #cde8ff 0%,
+                        transparent 35%
+                    ),
+                    radial-gradient(
+                        circle at 85% 80%,
+                        #dff7ea 0%,
+                        transparent 40%
+                    ),
+                    #e9eef4;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100%;
+                padding: 14px;
+            }
+
+            /* Main Chat Container */
+            .chat-container {
+                width: 100%;
+                max-width: 520px;
+                height: 100%;
+                max-height: 760px;
+                background: #ffffff;
+                border-radius: 20px;
+                box-shadow: 0 18px 40px rgba(16, 24, 32, 0.16);
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
+                border: 1px solid #e0e0e0;
+            }
+
+            /* Header */
+            .chat-header {
+                background: linear-gradient(135deg, #0f1f32, #173a5f);
+                color: #ffffff;
+                padding: 18px 20px;
+                font-size: 1.1rem;
+                font-weight: 600;
+                line-height: 1.2;
+            }
+
+            .status-dot {
+                width: 10px;
+                height: 10px;
+                background-color: #00e676;
+                border-radius: 50%;
+                display: inline-block;
+                margin-right: 10px;
+                vertical-align: middle;
+            }
+
+            /* Message History Area */
+            .chat-history {
+                flex: 1;
+                min-height: 0;
+                padding: 20px;
+                overflow-y: auto;
+                background: linear-gradient(180deg, #f8fafc 0%, #f2f6fb 100%);
+                -webkit-overflow-scrolling: touch;
+                touch-action: pan-y;
+            }
+
+            .chat-history::-webkit-scrollbar {
+                width: 10px;
+            }
+
+            .chat-history::-webkit-scrollbar-track {
+                background: transparent;
+            }
+
+            .chat-history::-webkit-scrollbar-thumb {
+                border-radius: 10px;
+                background: rgba(23, 58, 95, 0.28);
+                border: 2px solid transparent;
+                background-clip: content-box;
+            }
+
+            /* Chat Bubbles */
+            .message-row {
+                width: 100%;
+                margin-bottom: 12px;
+            }
+
+            .user-row {
+                text-align: right;
+            }
+
+            .ai-row {
+                text-align: left;
+            }
+
+            .message {
+                max-width: 86%;
+                padding: 12px 16px;
+                border-radius: 18px;
+                font-size: 0.95rem;
+                line-height: 1.5;
+                word-wrap: break-word;
+                white-space: pre-wrap;
+                display: inline-block;
+                text-align: left;
+                animation: fadeIn 0.3s ease-in-out;
+            }
+
+            .user-msg {
+                background: #0078d4; /* Microsoft Blue */
+                color: white;
+                border-bottom-right-radius: 4px;
+                box-shadow: 0 2px 5px rgba(0, 120, 212, 0.2);
+            }
+
+            .ai-msg {
+                background: #ffffff;
+                color: #333333;
+                border-bottom-left-radius: 4px;
+                border: 1px solid #e0e0e0;
+                box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+            }
+
+            /* Typing Indicator */
+            .typing {
+                font-style: italic;
+                color: #5f6b77;
+                font-size: 0.82rem;
+                display: none; /* Hidden by default */
+                padding: 8px 20px 0;
+                background: #ffffff;
+                border-top: 1px solid #eef2f6;
+            }
+
+            .error-msg {
+                color: #b42318;
+            }
+
+            /* Input Area */
+            .input-area {
+                display: flex;
+                padding: 15px;
+                background: #ffffff;
+                border-top: 1px solid #eaedf1;
+            }
+
+            .input-box {
+                flex: 1;
+                padding: 12px 20px;
+                border: 1px solid #ccc;
+                border-radius: 24px;
+                outline: none;
+                font-size: 0.95rem;
+                transition: border-color 0.2s;
+            }
+
+            .input-box:focus {
+                border-color: #0078d4;
+            }
+
+            .send-btn {
+                background: #0078d4;
+                color: white;
+                border: none;
+                border-radius: 24px;
+                padding: 0 20px;
+                margin-left: 10px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: background 0.2s;
+                min-width: 78px;
+            }
+
+            .send-btn:hover {
+                background: #005a9e;
+            }
+
+            /* Enter Animation */
+            @keyframes fadeIn {
+                from {
+                    opacity: 0;
+                    transform: translateY(10px);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
+
+            @media screen and (max-width: 640px) {
+                body {
+                    padding: 0;
+                }
+
+                .chat-container {
+                    max-width: none;
+                    max-height: none;
+                    height: 100%;
+                    border-radius: 0;
+                    border: none;
+                }
+
+                .chat-header {
+                    padding: 16px;
+                }
+
+                .chat-history {
+                    padding: 14px;
+                }
+
+                .input-area {
+                    padding: 12px;
+                }
+
+                .input-box {
+                    padding: 11px 16px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div class="chat-container">
+            <div class="chat-header">
+                <span class="status-dot"></span>
+                Excel Agent UI
+            </div>
+
+            <div class="chat-history" id="chatHistory">
+                <div class="message-row ai-row">
+                    <div class="message ai-msg">
+                        Hello! I am your Excel-connected AI Agent. Start
+                        chatting.
+                    </div>
+                </div>
+            </div>
+
+            <div class="typing" id="typingIndicator">Agent is typing...</div>
+
+            <div class="input-area">
+                <input
+                    type="text"
+                    id="userInput"
+                    class="input-box"
+                    placeholder="Ask me anything..."
+                    onkeypress="handleKeyPress(event)"
+                />
+                <button class="send-btn" onclick="sendMessage()">Send</button>
+            </div>
+        </div>
+
+        <script>
+            var bridgeSheetName = 'AI_BRIDGE';
+            var workbookName = 'makefile.xlsm';
+            var workbookPath = '';
+            var isSending = false;
+
+            workbookPath = getQueryParam('wb');
+
+            function sendMessage() {
+                if (isSending) return;
+
+                var inputElement = document.getElementById('userInput');
+                var text = inputElement.value.trim();
+
+                if (text === '') return;
+
+                // 1. Render user message
+                appendMessage(text, 'user-msg');
+                inputElement.value = ''; // Clear input box
+
+                // 2. Show typing indicator
+                var typingInd = document.getElementById('typingIndicator');
+                typingInd.style.display = 'block';
+                isSending = true;
+
+                // Scroll to the latest message
+                scrollToBottom();
+
+                // 3. Send through Excel/VBA and read API response
+                var result = requestAIFromExcel(text);
+                typingInd.style.display = 'none';
+                isSending = false;
+
+                if (result.ok) {
+                    appendMessage(result.message, 'ai-msg');
+                } else {
+                    appendMessage(
+                        'Error: ' + result.message,
+                        'ai-msg error-msg'
+                    );
+                }
+            }
+
+            function appendMessage(text, className) {
+                var historyElement = document.getElementById('chatHistory');
+                var rowDiv = document.createElement('div');
+                var msgDiv = document.createElement('div');
+
+                rowDiv.className =
+                    className.indexOf('user-msg') >= 0
+                        ? 'message-row user-row'
+                        : 'message-row ai-row';
+                msgDiv.className = 'message ' + className;
+                msgDiv.innerText = text;
+
+                rowDiv.appendChild(msgDiv);
+                historyElement.appendChild(rowDiv);
+                scrollToBottom();
+            }
+
+            function scrollToBottom() {
+                var historyElement = document.getElementById('chatHistory');
+                historyElement.scrollTop = historyElement.scrollHeight + 200;
+            }
+
+            function requestAIFromExcel(promptText) {
+                try {
+                    var excelContext = getExcelContext();
+                    var excel = excelContext.excel;
+                    var wb = excelContext.wb;
+                    if (!wb) {
+                        return {
+                            ok: false,
+                            message:
+                                'No suitable workbook was found. Open your .xlsm workbook and try again.',
+                        };
+                    }
+
+                    var bridgeSheet = getOrCreateBridgeSheet(wb);
+                    var reqId = 'REQ_' + new Date().getTime();
+
+                    bridgeSheet.Range('A1').Value = reqId;
+                    bridgeSheet.Range('A2').Value = promptText;
+                    bridgeSheet.Range('A3').Value = 'pending';
+                    bridgeSheet.Range('A4').Value = '';
+                    bridgeSheet.Range('A5').Value = '';
+
+                    excel.Run('AI_ProcessBridgeRequest');
+
+                    var status = String(
+                        bridgeSheet.Range('A3').Value || ''
+                    ).toLowerCase();
+                    var responseText = String(
+                        bridgeSheet.Range('A4').Value || ''
+                    );
+                    var errorText = String(bridgeSheet.Range('A5').Value || '');
+
+                    if (status === 'done' && responseText !== '') {
+                        return { ok: true, message: responseText };
+                    }
+
+                    return {
+                        ok: false,
+                        message:
+                            errorText !== ''
+                                ? errorText
+                                : 'VBA did not return data. Check API key and macro setup.',
+                    };
+                } catch (err) {
+                    return {
+                        ok: false,
+                        message:
+                            'Unable to call Excel/VBA from HTA. Details: ' +
+                            err.message,
+                    };
+                }
+            }
+
+            function getExcelContext() {
+                var excel = null;
+                var wb = null;
+
+                try {
+                    excel = GetObject('', 'Excel.Application');
+                    wb = getTargetWorkbook(excel);
+                    if (wb) {
+                        return { excel: excel, wb: wb };
+                    }
+                } catch (ignoreRunningExcelError) {}
+
+                if (workbookPath !== '') {
+                    try {
+                        wb = GetObject(workbookPath);
+                        excel = wb.Application;
+                        return { excel: excel, wb: wb };
+                    } catch (ignoreWorkbookMonikerError) {}
+
+                    try {
+                        excel = new ActiveXObject('Excel.Application');
+                        wb = excel.Workbooks.Open(workbookPath);
+                        return { excel: excel, wb: wb };
+                    } catch (openWorkbookError) {
+                        throw new Error(
+                            'Could not bind to workbook path: ' +
+                                workbookPath +
+                                '. ' +
+                                openWorkbookError.message
+                        );
+                    }
+                }
+
+                throw new Error(
+                    'No Excel instance/workbook could be resolved. Please open your workbook and relaunch from VBA.'
+                );
+            }
+
+            function getTargetWorkbook(excel) {
+                var i;
+
+                // 1) Prefer workbook name configured in this file
+                for (i = 1; i <= excel.Workbooks.Count; i++) {
+                    if (
+                        String(excel.Workbooks(i).Name).toLowerCase() ===
+                        workbookName.toLowerCase()
+                    ) {
+                        return excel.Workbooks(i);
+                    }
+                }
+
+                // 2) Fallback: pick the active macro-enabled workbook
+                for (i = 1; i <= excel.Workbooks.Count; i++) {
+                    if (
+                        String(excel.Workbooks(i).Name)
+                            .toLowerCase()
+                            .indexOf('.xlsm') > -1
+                    ) {
+                        return excel.Workbooks(i);
+                    }
+                }
+
+                // 3) Last fallback: active workbook if available
+                if (excel.ActiveWorkbook) {
+                    return excel.ActiveWorkbook;
+                }
+
+                return null;
+            }
+
+            function getQueryParam(name) {
+                var href = String(window.location.href || '');
+                var qIndex = href.indexOf('?');
+                if (qIndex < 0) return '';
+
+                var query = href.substring(qIndex + 1);
+                var pairs = query.split('&');
+                var i;
+
+                for (i = 0; i < pairs.length; i++) {
+                    var parts = pairs[i].split('=');
+                    var key = decodeURIComponent(parts[0] || '');
+                    if (key === name) {
+                        return decodeURIComponent(parts[1] || '');
+                    }
+                }
+
+                return '';
+            }
+
+            function getOrCreateBridgeSheet(wb) {
+                var i;
+                for (i = 1; i <= wb.Worksheets.Count; i++) {
+                    if (
+                        String(wb.Worksheets(i).Name).toLowerCase() ===
+                        bridgeSheetName.toLowerCase()
+                    ) {
+                        return wb.Worksheets(i);
+                    }
+                }
+
+                var ws = wb.Worksheets.Add();
+                ws.Name = bridgeSheetName;
+                ws.Visible = 2;
+                return ws;
+            }
+
+            // Handle Enter key press
+            function handleKeyPress(event) {
+                if (event.keyCode === 13) {
+                    sendMessage();
+                }
+            }
+        </script>
+    </body>
+</html>
