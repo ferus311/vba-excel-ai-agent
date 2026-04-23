@@ -1,0 +1,15 @@
+try {
+                    excel = new ActiveXObject('Excel.Application');
+                    if (LOAD_CHATGPT_ADDIN_ON_NEW_INSTANCE) {
+                        ensureChatGPTAddinLoaded(excel);
+                    }
+                    wb = excel.Workbooks.Open(workbookPath);
+                    return { excel: excel, wb: wb };
+                } catch (openWorkbookError) {
+                    throw new Error(
+                        'Could not bind to workbook path: ' +
+                        workbookPath +
+                        '. ' +
+                        openWorkbookError.message
+                    );
+                }

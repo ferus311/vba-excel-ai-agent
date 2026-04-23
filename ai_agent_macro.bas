@@ -31,7 +31,7 @@ Public Sub LaunchChatMVP()
     EnsureBridgeSheetMemory
 
     Dim htaPath As String
-    htaPath = ThisWorkbook.Path & "\\chatbot-ui.hta"
+    htaPath = ThisWorkbook.Path & "\chatbot-ui.hta"
 
     If Dir$(htaPath) = "" Then
         MsgBox "File not found: " & htaPath, vbExclamation
@@ -105,12 +105,28 @@ End Sub
 Private Function CallChatGPTWithMemory(ByVal fullPrompt As String, ByVal prevU As String, ByVal prevA As String) As String
     Dim modelName As String
     Dim temperature As Double
+    Dim composedPrompt As String
+    Dim firstErr As String
+    Dim secondErr As String
 
     modelName = GetModelNameMemory()
     temperature = GetTemperatureMemory()
+    composedPrompt = BuildPromptWithRollingMemory(fullPrompt, prevU, prevA)
 
     On Error Resume Next
-    CallChatGPTWithMemory = CStr(Application.Run("ChatGPT", fullPrompt, , temperature, DEFAULT_MAX_TOKENS, DEFAULT_TIMEOUT_SECONDS, modelName, prevU, prevA))
+    CallChatGPTWithMemory = CStr(Application.Run("ChatGPT", composedPrompt, , temperature, DEFAULT_MAX_TOKENS, DEFAULT_TIMEOUT_SECONDS, modelName))
+
+    If Err.Number <> 0 Then
+        firstErr = Err.Description
+        Err.Clear
+        CallChatGPTWithMemory = CStr(Application.Run("ChatGPT", composedPrompt, , temperature, DEFAULT_MAX_TOKENS, DEFAULT_TIMEOUT_SECONDS))
+    End If
+
+    If Err.Number <> 0 Then
+        secondErr = Err.Description
+        Err.Clear
+        CallChatGPTWithMemory = CStr(Application.Run("ChatGPT", composedPrompt))
+    End If
 
     If Err.Number <> 0 Then
         Dim errText As String
@@ -119,13 +135,30 @@ Private Function CallChatGPTWithMemory(ByVal fullPrompt As String, ByVal prevU A
         On Error GoTo 0
         Err.Raise vbObjectError + 2010, "CallChatGPTWithMemory", _
                   "ChatGPT memory call failed: " & errText & _
-                  ". Check Add-in installation and optional argument support (prevU/prevA)."
+                  ". Fallback results -> model signature: " & firstErr & _
+                  "; no-model signature: " & secondErr & _
+                  ". Check Add-in installation, macro security, and ChatGPT macro signature support."
     End If
     On Error GoTo 0
 
     If Len(Trim$(CallChatGPTWithMemory)) = 0 Then
         Err.Raise vbObjectError + 2011, "CallChatGPTWithMemory", "ChatGPT Add-in returned empty response."
     End If
+End Function
+
+Private Function BuildPromptWithRollingMemory(ByVal fullPrompt As String, ByVal prevU As String, ByVal prevA As String) As String
+    Dim parts As String
+    parts = ""
+
+    If Len(Trim$(prevU)) > 0 Then
+        parts = parts & "Previous user message:" & vbCrLf & TrimToMax(prevU, MAX_MEMORY_CHARS) & vbCrLf & vbCrLf
+    End If
+
+    If Len(Trim$(prevA)) > 0 Then
+        parts = parts & "Previous assistant message:" & vbCrLf & TrimToMax(prevA, MAX_MEMORY_CHARS) & vbCrLf & vbCrLf
+    End If
+
+    BuildPromptWithRollingMemory = parts & "Current user request:" & vbCrLf & fullPrompt
 End Function
 
 Private Function CallOpenAIWithMemoryAPI(ByVal fullPrompt As String, ByVal prevU As String, ByVal prevA As String) As String
