@@ -59,6 +59,13 @@ Public Sub AI_ProcessBridgeRequest()
     If Len(prompt) = 0 Then
         ws.Range("A3").Value = "error"
         ws.Range("A5").Value = "Prompt is empty."
+        WriteBridgeSignalMemory ws, reqId, "error", "Prompt is empty."
+        Exit Sub
+    End If
+
+    If LCase$(Trim$(CStr(ws.Range("A3").Value))) = "canceled" Then
+        ws.Range("A5").Value = "Canceled by user."
+        WriteBridgeSignalMemory ws, reqId, "canceled", "Canceled by user."
         Exit Sub
     End If
 
@@ -78,10 +85,17 @@ Public Sub AI_ProcessBridgeRequest()
         response = CallOpenAIWithMemoryAPI(prompt, prevU, prevA)
     End If
 
+    If LCase$(Trim$(CStr(ws.Range("A3").Value))) = "canceled" Then
+        ws.Range("A5").Value = "Canceled by user."
+        WriteBridgeSignalMemory ws, reqId, "canceled", "Canceled by user."
+        Exit Sub
+    End If
+
     ws.Range("A1").Value = reqId
     ws.Range("A3").Value = "done"
     ws.Range("A4").Value = response
     ws.Range("A5").Value = ""
+    WriteBridgeSignalMemory ws, reqId, "done", response
 
     ' Keep short rolling memory to avoid oversized prompt payload.
     ws.Range("B6").Value = TrimToMax(prompt, MAX_MEMORY_CHARS)
@@ -91,6 +105,37 @@ Public Sub AI_ProcessBridgeRequest()
 EH:
     ws.Range("A3").Value = "error"
     ws.Range("A5").Value = Err.Description
+    WriteBridgeSignalMemory ws, reqId, "error", Err.Description
+End Sub
+
+Public Sub AI_QueueBridgeRequest()
+    On Error GoTo EH
+
+    Dim ws As Worksheet
+    Set ws = EnsureBridgeSheetMemory()
+
+    Dim prompt As String
+    prompt = Trim$(CStr(ws.Range("A2").Value))
+
+    If Len(prompt) = 0 Then
+        ws.Range("A3").Value = "error"
+        ws.Range("A5").Value = "Prompt is empty."
+        WriteBridgeSignalMemory ws, Trim$(CStr(ws.Range("A1").Value)), "error", "Prompt is empty."
+        Exit Sub
+    End If
+
+    ws.Range("A3").Value = "queued"
+    ws.Range("A4").Value = ""
+    ws.Range("A5").Value = ""
+
+    ' Schedule on next second so caller returns immediately and UI can keep responding.
+    Application.OnTime Now + TimeValue("00:00:01"), "AI_ProcessBridgeRequest"
+    Exit Sub
+
+EH:
+    ws.Range("A3").Value = "error"
+    ws.Range("A5").Value = Err.Description
+    WriteBridgeSignalMemory ws, Trim$(CStr(ws.Range("A1").Value)), "error", Err.Description
 End Sub
 
 Public Sub AI_ClearChatMemory()
@@ -329,6 +374,7 @@ Private Function EnsureBridgeSheetMemory() As Worksheet
     ws.Range("B1").Value = "Config"
     ws.Range("A6").Value = "Prev User"
     ws.Range("A7").Value = "Prev Assistant"
+    ws.Range("A8").Value = "Signal File"
 
     If Len(Trim$(CStr(ws.Range("B3").Value))) = 0 Then
         ws.Range("B3").Value = DEFAULT_MODEL
@@ -340,6 +386,44 @@ Private Function EnsureBridgeSheetMemory() As Worksheet
 
     Set EnsureBridgeSheetMemory = ws
 End Function
+
+Private Sub WriteBridgeSignalMemory(ByVal ws As Worksheet, ByVal reqId As String, ByVal statusText As String, ByVal messageText As String)
+    On Error Resume Next
+
+    Dim signalPath As String
+    signalPath = Trim$(CStr(ws.Range("B8").Value))
+    If Len(signalPath) = 0 Then Exit Sub
+
+    Dim payload As String
+    payload = "reqId=" & reqId & vbCrLf & _
+              "status=" & statusText & vbCrLf & _
+              "message=" & Replace(Replace(messageText, vbCrLf, "\n"), vbCr, "\n")
+
+    WriteUtf8FileMemory signalPath, payload
+End Sub
+
+Private Sub WriteUtf8FileMemory(ByVal filePath As String, ByVal content As String)
+    On Error GoTo FallbackAnsi
+
+    Dim stm As Object
+    Set stm = CreateObject("ADODB.Stream")
+
+    stm.Type = 2 ' adTypeText
+    stm.Charset = "utf-8"
+    stm.Open
+    stm.WriteText content
+    stm.SaveToFile filePath, 2 ' adSaveCreateOverWrite
+    stm.Close
+    Exit Sub
+
+FallbackAnsi:
+    On Error Resume Next
+    Dim ff As Integer
+    ff = FreeFile
+    Open filePath For Output As #ff
+    Print #ff, content
+    Close #ff
+End Sub
 
 Private Function TrimToMax(ByVal inputText As String, ByVal maxChars As Long) As String
     If Len(inputText) <= maxChars Then

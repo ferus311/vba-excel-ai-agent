@@ -4,35 +4,50 @@
 <head>
     <meta http-equiv="X-UA-Compatible" content="IE=10" />
     <title>AI Agent - DX Workspace</title>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="chatbot-ui/bootstrap.min.css" />
     <link rel="stylesheet" type="text/css" href="chatbot-ui/chatbot-ui.css" />
     <script language="VBScript" src="chatbot-ui/excel-bridge.vbs"></script>
 
 </head>
 
-<body>
-    <div class="chat-container">
+<body class="chat-fullscreen hta-legacy">
+    <div class="chat-container idle" id="chatContainer">
         <div class="chat-header">
             <span class="status-dot"></span>
-            Excel Agent UI (Memory)
+            Excel Agent UI
         </div>
 
-        <div class="chat-history" id="chatHistory">
-            <div class="message-row ai-row">
-                <div class="message ai-msg">
-                    Hello! I am your Excel-connected AI Agent. Start
-                    chatting.
+        <div class="chat-main" id="chatMain">
+            <div class="empty-state" id="emptyState">
+                <div class="empty-state-tag">AI Assistant</div>
+                <h1>Hello, let's build with Excel</h1>
+                <p>Ask anything about your workbook, formulas, or automation flow.</p>
+            </div>
+
+            <div class="chat-history" id="chatHistory"></div>
+        </div>
+
+        <div class="typing" id="typingIndicator">
+            <span class="typing-spinner"></span>
+            <span class="typing-text">Agent is thinking</span>
+            <span class="typing-dots">
+                <span></span>
+                <span></span>
+                <span></span>
+            </span>
+        </div>
+
+        <div class="input-wrap">
+            <div class="input-area input-group">
+                <textarea id="userInput" class="input-box" placeholder="Ask me anything..."
+                    onkeypress="handleKeyPress(event)" rows="1"></textarea>
+                <div class="composer-right">
+                    <!-- <span class="model-chip">Pro</span> -->
+                    <button id="sendButton" class="send-btn btn btn-primary" onclick="onSendButtonClick()"
+                        title="Send">Send</button>
                 </div>
             </div>
-        </div>
-
-        <div class="typing" id="typingIndicator">Agent is typing...</div>
-
-        <div class="input-area">
-            <input type="text" id="userInput" class="input-box" placeholder="Ask me anything..."
-                onkeypress="handleKeyPress(event)" />
-            <button id="sendButton" class="send-btn" onclick="sendMessage()">
-                Send
-            </button>
         </div>
     </div>
     <!-- <div id="logBox"

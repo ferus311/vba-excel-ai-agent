@@ -1,20 +1,27 @@
-window.onerror = function (message, url, line) {
-    // Ghi chú lỗi âm thầm xuống logBox thay vì văng popup lên mặt người dùng
-    var logBox = document.getElementById('logBox');
-    if (logBox) {
-        logBox.innerHTML +=
-            '-> [Hệ thống chặn 1 popup lỗi ngầm]: ' + message + '<br>';
-        logBox.scrollTop = logBox.scrollHeight;
-    }
+// window.onerror = function (message, url, line) {
+//     // Ghi chú lỗi âm thầm xuống logBox thay vì văng popup lên mặt người dùng
+//     var logBox = document.getElementById('logBox');
+//     if (logBox) {
+//         logBox.innerHTML +=
+//             '-> [Hệ thống chặn 1 popup lỗi ngầm]: ' + message + '<br>';
+//         logBox.scrollTop = logBox.scrollHeight;
+//     }
 
-    // Lệnh True này là chìa khóa để chặn popup báo lỗi của Windows
-    return true;
-};
+//     // Lệnh True này là chìa khóa để chặn popup báo lỗi của Windows
+//     return true;
+// };
 
 var bridgeSheetName = 'AI_BRIDGE';
 var workbookName = 'ai-agent.xlsm';
 var workbookPath = '';
 var isSending = false;
+var hasMessages = false;
+var cancelRequested = false;
+var pendingRequestTimer = null;
+var pollTimer = null;
+var activeRequestId = '';
+var activeExcelContext = null;
+var activeSignalPath = '';
 var chatGPTAddinNameHint = 'chatgpt';
 var chatGPTAddinPath = '';
 
@@ -25,6 +32,15 @@ if (workbookPath !== '') {
     workbookName = getFileNameFromPath(workbookPath) || workbookName;
 }
 
+function onSendButtonClick() {
+    if (isSending) {
+        requestStop();
+        return;
+    }
+
+    sendMessage();
+}
+
 function sendMessage() {
     if (isSending) return;
 
@@ -33,35 +49,114 @@ function sendMessage() {
 
     if (text === '') return;
 
+    if (!hasMessages) {
+        hasMessages = true;
+        setChatMode(true);
+    }
+
+    cancelRequested = false;
+
     // 1. Render user message
     appendMessage(text, 'user-msg');
     inputElement.value = ''; // Clear input box
+    autoResizeInput();
 
     // 2. Show typing indicator
     var typingInd = document.getElementById('typingIndicator');
-    typingInd.style.display = 'block';
-    isSending = true;
+    typingInd.style.display = 'flex';
+    setSendingState(true);
     setInputEnabled(false);
 
     // Scroll to the latest message
     scrollToBottom();
     forceUiPaint();
 
-    // 3. Delay slightly so HTA/IE can paint before synchronous VBA call
-    setTimeout(function () {
-        setTimeout(function () {
-            var result = requestAIFromExcel(text);
-            typingInd.style.display = 'none';
-            isSending = false;
-            setInputEnabled(true);
+    // 3. Delay slightly so HTA/IE can paint before queue call
+    pendingRequestTimer = setTimeout(function () {
+        pendingRequestTimer = null;
 
-            if (result.ok) {
-                appendMessage(result.message, 'ai-msg');
-            } else {
-                appendMessage('Error: ' + result.message, 'ai-msg error-msg');
-            }
-        }, 30);
-    }, 0);
+        if (cancelRequested) {
+            finalizeRequestState(true);
+            appendMessage('Canceled.', 'ai-msg');
+            return;
+        }
+
+        var startResult = startAIRequest(text);
+        if (!startResult.ok) {
+            finalizeRequestState(false);
+            appendMessage('Error: ' + startResult.message, 'ai-msg error-msg');
+            return;
+        }
+
+        startPollingResponse();
+    }, 60);
+}
+
+function requestStop() {
+    if (!isSending) return;
+
+    cancelRequested = true;
+
+    markBridgeCanceled();
+
+    if (pendingRequestTimer) {
+        clearTimeout(pendingRequestTimer);
+        pendingRequestTimer = null;
+        finalizeRequestState(true);
+        appendMessage('Canceled.', 'ai-msg');
+    }
+}
+
+function setSendingState(sending) {
+    var button = document.getElementById('sendButton');
+
+    isSending = sending;
+
+    if (!button) return;
+
+    if (sending) {
+        button.className = 'send-btn btn btn-primary is-stop';
+        button.title = 'Stop';
+        button.innerText = 'Stop';
+        button.disabled = false;
+    } else {
+        button.className = 'send-btn btn btn-primary';
+        button.title = 'Send';
+        button.innerText = 'Send';
+    }
+}
+
+function finalizeRequestState(isCanceled) {
+    var typingInd = document.getElementById('typingIndicator');
+
+    stopPollingResponse();
+    typingInd.style.display = 'none';
+    setSendingState(false);
+    setInputEnabled(true);
+
+    if (!isCanceled) {
+        cancelRequested = false;
+    }
+
+    activeRequestId = '';
+    activeExcelContext = null;
+    activeSignalPath = '';
+}
+
+function setChatMode(active) {
+    var container = document.getElementById('chatContainer');
+    var emptyState = document.getElementById('emptyState');
+    var historyElement = document.getElementById('chatHistory');
+
+    if (active) {
+        container.className = 'chat-container active';
+        emptyState.style.display = 'none';
+        historyElement.style.display = 'block';
+    } else {
+        container.className = 'chat-container idle';
+        emptyState.style.display = 'block';
+        historyElement.style.display = 'none';
+    }
 }
 
 function forceUiPaint() {
@@ -77,17 +172,40 @@ function setInputEnabled(enabled) {
     var button = document.getElementById('sendButton');
 
     input.disabled = !enabled;
-    button.disabled = !enabled;
+    button.disabled = !enabled && !isSending;
 
     if (enabled) {
         input.focus();
     }
 }
 
+function autoResizeInput() {
+    var input = document.getElementById('userInput');
+    if (!input) return;
+
+    if (String(input.tagName || '').toLowerCase() !== 'textarea') {
+        return;
+    }
+
+    var maxHeight = 180;
+    input.style.height = 'auto';
+    var nextHeight = input.scrollHeight;
+
+    if (nextHeight > maxHeight) {
+        nextHeight = maxHeight;
+        input.style.overflowY = 'auto';
+    } else {
+        input.style.overflowY = 'hidden';
+    }
+
+    input.style.height = nextHeight + 'px';
+}
+
 function appendMessage(text, className) {
     var historyElement = document.getElementById('chatHistory');
     var rowDiv = document.createElement('div');
     var msgDiv = document.createElement('div');
+    var avatarDiv = null;
     var isUserMessage = className.indexOf('user-msg') >= 0;
 
     rowDiv.className = isUserMessage
@@ -96,6 +214,13 @@ function appendMessage(text, className) {
     msgDiv.className =
         'message ' + className + (isUserMessage ? ' no-anim' : '');
     msgDiv.innerText = text;
+
+    if (!isUserMessage) {
+        avatarDiv = document.createElement('div');
+        avatarDiv.className = 'message-avatar ai-avatar';
+        avatarDiv.innerText = 'AI';
+        rowDiv.appendChild(avatarDiv);
+    }
 
     rowDiv.appendChild(msgDiv);
     historyElement.appendChild(rowDiv);
@@ -107,7 +232,7 @@ function scrollToBottom() {
     historyElement.scrollTop = historyElement.scrollHeight + 200;
 }
 
-function requestAIFromExcel(promptText) {
+function startAIRequest(promptText) {
     try {
         var excelContext = getExcelContext();
         var excel = excelContext.excel;
@@ -122,36 +247,184 @@ function requestAIFromExcel(promptText) {
 
         var bridgeSheet = getOrCreateBridgeSheet(wb);
         var reqId = 'REQ_' + new Date().getTime();
+        var signalPath = buildSignalFilePath(reqId);
+        activeRequestId = reqId;
+        activeExcelContext = excelContext;
+        activeSignalPath = signalPath;
+
+        clearSignalFileIfExists(signalPath);
 
         bridgeSheet.Range('A1').Value = reqId;
         bridgeSheet.Range('A2').Value = promptText;
-        bridgeSheet.Range('A3').Value = 'pending';
+        bridgeSheet.Range('A3').Value = 'queued';
         bridgeSheet.Range('A4').Value = '';
         bridgeSheet.Range('A5').Value = '';
+        bridgeSheet.Range('B8').Value = signalPath;
 
-        excel.Run("'" + wb.Name + "'!AI_ProcessBridgeRequest");
+        excel.Run("'" + wb.Name + "'!AI_QueueBridgeRequest");
 
-        var status = String(bridgeSheet.Range('A3').Value || '').toLowerCase();
-        var responseText = String(bridgeSheet.Range('A4').Value || '');
-        var errorText = String(bridgeSheet.Range('A5').Value || '');
-
-        if (status === 'done' && responseText !== '') {
-            return { ok: true, message: responseText };
-        }
-
-        return {
-            ok: false,
-            message:
-                errorText !== ''
-                    ? errorText
-                    : 'VBA did not return data. Check API key and macro setup.',
-        };
+        return { ok: true };
     } catch (err) {
         return {
             ok: false,
             message:
                 'Unable to call Excel/VBA from HTA. Details: ' + err.message,
         };
+    }
+}
+
+function startPollingResponse() {
+    stopPollingResponse();
+
+    pollTimer = setInterval(function () {
+        var result = readSignalFileStatus();
+
+        if (!result.ok) {
+            return;
+        }
+
+        if (cancelRequested) {
+            finalizeRequestState(true);
+            appendMessage('Canceled.', 'ai-msg');
+            return;
+        }
+
+        if (result.status === 'done') {
+            finalizeRequestState(false);
+            appendMessage(result.message || '', 'ai-msg');
+            return;
+        }
+
+        if (result.status === 'error') {
+            finalizeRequestState(false);
+            appendMessage(
+                'Error: ' +
+                    (result.errorText ||
+                        'VBA did not return data. Check API key and macro setup.'),
+                'ai-msg error-msg'
+            );
+            return;
+        }
+
+        if (result.status === 'canceled') {
+            finalizeRequestState(true);
+            appendMessage('Canceled.', 'ai-msg');
+        }
+    }, 250);
+}
+
+function stopPollingResponse() {
+    if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
+}
+
+function readSignalFileStatus() {
+    try {
+        if (!activeSignalPath) {
+            return { ok: false };
+        }
+
+        var fso = new ActiveXObject('Scripting.FileSystemObject');
+        if (!fso.FileExists(activeSignalPath)) {
+            return { ok: true, status: 'pending' };
+        }
+
+        var raw = readTextFileUtf8(activeSignalPath);
+
+        var parsed = parseSignalPayload(raw);
+        if (activeRequestId !== '' && parsed.reqId !== activeRequestId) {
+            return { ok: true, status: 'pending' };
+        }
+
+        return {
+            ok: true,
+            status: String(parsed.status || '').toLowerCase(),
+            message: decodeSignalMessage(parsed.message || ''),
+            errorText: decodeSignalMessage(parsed.message || ''),
+        };
+    } catch (e) {
+        return { ok: false, message: e.message || 'Polling error' };
+    }
+}
+
+function parseSignalPayload(rawText) {
+    var normalized = String(rawText || '').replace(/^\uFEFF/, '');
+    var lines = normalized.split(/\r?\n/);
+    var out = { reqId: '', status: '', message: '' };
+    var i;
+
+    for (i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var sep = line.indexOf('=');
+        if (sep < 0) continue;
+
+        var key = line.substring(0, sep);
+        var value = line.substring(sep + 1);
+
+        if (i === 0) {
+            key = key.replace(/^\uFEFF/, '');
+        }
+
+        if (key === 'reqId') out.reqId = value;
+        if (key === 'status') out.status = value;
+        if (key === 'message') out.message = value;
+    }
+
+    return out;
+}
+
+function decodeSignalMessage(text) {
+    return String(text || '').replace(/\\n/g, '\n');
+}
+
+function readTextFileUtf8(filePath) {
+    try {
+        var stream = new ActiveXObject('ADODB.Stream');
+        stream.Type = 2; // adTypeText
+        stream.Charset = 'utf-8';
+        stream.Open();
+        stream.LoadFromFile(filePath);
+        var text = stream.ReadText(-1);
+        stream.Close();
+        return text;
+    } catch (e) {
+        // Fallback for environments without ADODB stream.
+        var fso = new ActiveXObject('Scripting.FileSystemObject');
+        var file = fso.OpenTextFile(filePath, 1, false);
+        var raw = file.ReadAll();
+        file.Close();
+        return raw;
+    }
+}
+
+function buildSignalFilePath(reqId) {
+    var shell = new ActiveXObject('WScript.Shell');
+    var tempDir = shell.ExpandEnvironmentStrings('%TEMP%');
+    return tempDir + '\\\\ai_agent_bridge_' + reqId + '.tmp';
+}
+
+function clearSignalFileIfExists(filePath) {
+    try {
+        var fso = new ActiveXObject('Scripting.FileSystemObject');
+        if (fso.FileExists(filePath)) {
+            fso.DeleteFile(filePath, true);
+        }
+    } catch (e) {
+        // Ignore cleanup errors.
+    }
+}
+
+function markBridgeCanceled() {
+    try {
+        if (!activeExcelContext || !activeExcelContext.wb) return;
+
+        var bridgeSheet = getOrCreateBridgeSheet(activeExcelContext.wb);
+        bridgeSheet.Range('A3').Value = 'canceled';
+        bridgeSheet.Range('A5').Value = 'Canceled by user.';
+    } catch (e) {
+        // Ignore best-effort cancel marker failures.
     }
 }
 
@@ -280,50 +553,6 @@ function getExcelContext() {
         );
     }
 
-    // CASE 3: Create New Instance and Open Path
-    if (workbookPath !== '') {
-        debugLog('CASE 3: Creating NEW Excel instance and opening file...');
-        try {
-            excel = new ActiveXObject('Excel.Application');
-            wb = excel.Workbooks.Open(workbookPath);
-
-            // Load Add-in
-            if (chatGPTAddinPath !== '') {
-                try {
-                    excel.Workbooks.Open(chatGPTAddinPath);
-                    debugLog('-> Add-in loaded successfully.');
-                } catch (e) {
-                    debugLog(
-                        '-> Add-in load error (Skipped): ' + (e.message || '')
-                    );
-                }
-            }
-
-            debugLog('=> CASE 3 SUCCESS!');
-            return { excel: excel, wb: wb };
-        } catch (err3) {
-            debugLog(
-                '-> CASE 3 FILE OPEN ERROR: ' +
-                    (err3.message || 'Unknown error')
-            );
-        }
-    }
-
-    // CASE 4: Final Fallback
-    debugLog(
-        'CASE 4: Final fallback - Creating Excel and getting ActiveWorkbook...'
-    );
-    try {
-        excel = new ActiveXObject('Excel.Application');
-        if (excel && excel.ActiveWorkbook) {
-            wb = excel.ActiveWorkbook;
-            debugLog('=> CASE 4 SUCCESS!');
-            return { excel: excel, wb: wb };
-        }
-    } catch (err4) {
-        debugLog('-> CASE 4 FAILED.');
-    }
-
     debugLog('--- ALL CONNECTIONS FAILED ---');
     throw new Error(
         'Unable to connect to Excel. Please check the on-screen logs for details.'
@@ -429,7 +658,26 @@ function getOrCreateBridgeSheet(wb) {
 
 // Handle Enter key press
 function handleKeyPress(event) {
-    if (event.keyCode === 13) {
-        sendMessage();
+    if (event.keyCode === 13 && !event.shiftKey) {
+        if (event.preventDefault) event.preventDefault();
+        event.returnValue = false;
+        onSendButtonClick();
     }
 }
+
+function initializeUiMode() {
+    var historyElement = document.getElementById('chatHistory');
+    var input = document.getElementById('userInput');
+    hasMessages = historyElement.children.length > 0;
+    setChatMode(hasMessages);
+
+    if (input && input.addEventListener) {
+        input.addEventListener('input', autoResizeInput);
+    }
+
+    autoResizeInput();
+    setInputEnabled(true);
+    setSendingState(false);
+}
+
+initializeUiMode();
